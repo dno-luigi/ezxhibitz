@@ -49,6 +49,17 @@ from one origin on Cloudflare. The browser reaches the API through `location.ori
   with a newer timestamp is its own row.
 - **One build per state.** `ExportStage` builds once and reuses the bytes for the
   download and the share link, so the registered hash is the file the person got.
+- **The check address is a constant.** `src/components/home/checkUrl.js` owns
+  `CHECK_ORIGIN` and every printed address comes from `checkUrlFor()`. Never
+  `location.origin`: the address is baked into `/Info` and the record sheet at
+  export, so a packet built on a preview would print an address that dies with it.
+  Changing the origin after the first production export orphans every packet
+  already handed over.
+- **The screen counts the file.** `planPages` reports `total` (exhibit pages, what
+  numbers the pages inside the packet) and `fileTotal` (`total` plus the one record
+  sheet). Anything that describes the downloaded file — the page count on screen,
+  `share_links.page_count`, the `pages` sent with an export — uses `fileTotal`.
+  `total` is only for the stamp.
 
 ## Checks
 
@@ -56,4 +67,9 @@ from one origin on Cloudflare. The browser reaches the API through `location.ori
     npm run build
     node --test test/owner.test.mjs
     node --test test/seal.test.mjs
-    node scripts/verify.mjs <packet.pdf> [--registry records.json]
+    node scripts/verify.mjs <packet.pdf> [--registry records.json] [--url https://origin]
+    node scripts/fixture.mjs .fixture      # a four-kind sealed packet, no browser
+
+`--url` reads the public register the record sheet points at. That reply carries the
+    delivery hashes and dates only, so a re-save comes back `manifest-only` with the
+    note saying why; page fingerprints are compared only from a `--registry` record.

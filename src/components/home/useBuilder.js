@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { storage } from "@wron/kit";
+import { checkUrlFor } from "./checkUrl";
 import { fileKind, isExpired, planPages } from "../../lib/packet";
 import { readWithProgress } from "./bytes";
 import * as idb from "./idb";
@@ -199,7 +200,8 @@ export function useBuilder() {
     ]);
     const manifest = await manifestFor(ready, files.current, settings);
     const timestamp = new Date().toISOString();
-    const checkUrl = `${location.origin}/api/seal/${manifest.hash}`;
+    // The fixed origin, not the page's own: this address is printed into the file.
+    const checkUrl = checkUrlFor(manifest.hash);
     const blob = await buildPacket(ready, files.current, settings, {
       hash: manifest.hash,
       title: ready[0]?.title || "Packet",

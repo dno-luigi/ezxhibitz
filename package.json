@@ -12,7 +12,8 @@
     "db:migrate:local": "wrangler d1 migrations apply ezxhibitz --local --config wrangler.local.jsonc",
     "db:migrate": "wrangler d1 migrations apply ezxhibitz --remote",
     "test": "node --test test/*.test.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "fixture": "node scripts/fixture.mjs .fixture"
   },
   "dependencies": {
     "lucide-react": "^1.7.0",

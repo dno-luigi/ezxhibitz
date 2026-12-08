@@ -104,7 +104,7 @@ export default function Builder({ b, onPick, onFiles }) {
               <ArrowRight className="h-5 w-5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
             </Button>
           ) : (
-            <p className="flex-1 text-right t-label font-normal text-muted">{b.plan.total} pages in this packet</p>
+            <p className="flex-1 text-right t-label font-normal text-muted">{b.plan.fileTotal} pages in this packet</p>
           )}
         </div>
       </div>

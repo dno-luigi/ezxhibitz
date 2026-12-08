@@ -29,8 +29,10 @@ export function packetSignature(b) {
   return `${hash.toString(16)}${text.length.toString(16)}`;
 }
 
+// The source of b.plan.total is planPages, which now also reports fileTotal, so the
+// page count this records is the count of the file that is actually handed over.
 const ask = (b, op, extra) =>
-  cloudCall("usage", { op, sig: packetSignature(b), pages: b.plan?.total || 0, ...extra });
+  cloudCall("usage", { op, sig: packetSignature(b), pages: b.plan?.fileTotal ?? b.plan?.total ?? 0, ...extra });
 
 export const quota = {
   /** Read-only: { allowed, free, used, credits, remaining }. */

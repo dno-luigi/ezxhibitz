@@ -6,17 +6,22 @@
 // No browser and no Cloudflare. The builder is a pure function of its arguments,
 // the verifier takes its register as a callback, and the Worker's stores are Maps.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { buildPacket } from "../src/components/home/pdfBuild.js";
 import { manifestFor, sha256Hex, groupedHash } from "../src/components/home/manifest.js";
 import { inspectPages } from "../src/components/home/fingerprint.js";
-import { verifyPdf, infoOf } from "../worker/verify.js";
+import { checkUrlFor, CHECK_ORIGIN } from "../src/components/home/checkUrl.js";
+import { planPages } from "../src/lib/packet.js";
+import { verifyPdf, infoOf, recordFromSeal } from "../worker/verify.js";
 import { handleUsage } from "../worker/usage.js";
 import { bytesToStr, strToBytes } from "../src/components/home/bytes.js";
 
 const SETTINGS = { style: "letters", prefix: "Exhibit", slip: true, pageNumbers: true, position: "top-right" };
-const CHECK = "https://ezxhibitz.test/api/seal";
+// The address the app prints is the fixed origin from checkUrl.js (Gate 0). The
+// fixtures build against it, so the sheet these tests read is the sheet that ships.
+const CHECK = `${CHECK_ORIGIN}/api/seal`;
 const T1 = "2026-12-08T10:00:00.000Z";
 const T2 = "2026-12-09T11:30:00.000Z";
 const enc = new TextEncoder();
@@ -50,7 +55,7 @@ async function sealed({ reverse = false, tamper = false } = {}, timestamp = T1, 
   const hash = hashOverride || manifest.hash;
   const bytes = new Uint8Array(
     await (
-      await buildPacket(items, files, SETTINGS, { hash, title: items[0].title, checkUrl: `${CHECK}/${hash}`, timestamp })
+      await buildPacket(items, files, SETTINGS, { hash, title: items[0].title, checkUrl: checkUrlFor(hash), timestamp })
     ).arrayBuffer(),
   );
   return { bytes, manifest, hash, items, files };
@@ -183,6 +188,55 @@ test("when a reader drops /Info, the printed sheet still answers", async () => {
   assert.equal(result.from, "sheet");
   assert.equal(result.manifestHash, record.manifest_hash);
   assert.equal(result.verdict, "content-identical");
+});
+
+test("the printed check address is the fixed origin, not wherever the packet was built", async () => {
+  assert.equal(CHECK_ORIGIN, "https://ez.nspired.cc");
+  assert.equal(checkUrlFor("ab"), "https://ez.nspired.cc/api/seal/ab");
+  // useBuilder is the only place that decides the address; consulting location
+  // would bake a preview origin into a packet that outlives the preview.
+  const source = await readFile(new URL("../src/components/home/useBuilder.js", import.meta.url), "utf8");
+  assert.ok(!/location\.origin/.test(source), "no location.origin in the export path");
+  const { bytes } = await sealed();
+  const { pages } = await inspectPages(bytes);
+  assert.ok(pages[pages.length - 1].text.includes(CHECK_ORIGIN), "and the sheet prints it");
+});
+
+test("the page count on screen is the page count of the file, record sheet included", async () => {
+  const { items } = packet();
+  const plan = planPages(items, SETTINGS);
+  assert.equal(plan.total, 3, "two exhibit pages and one slip sheet");
+  assert.equal(plan.fileTotal, 4, "plus the record sheet");
+  const { bytes } = await sealed();
+  assert.equal((await inspectPages(bytes)).pages.length, plan.fileTotal, "the file holds what the screen said");
+});
+
+test("a public register reply proves the delivered bytes, and says what it cannot prove", async () => {
+  const p = await sealed();
+  const record = await recordFor(p);
+  const body = {
+    manifest_hash: record.manifest_hash,
+    deliveries: [
+      { pdf_sha256: "b".repeat(64), exported_at: T2 },
+      { pdf_sha256: record.pdf_sha256, exported_at: T1 },
+    ],
+  };
+  // The delivery that matches the file is the record, not simply the newest one.
+  const fromPublic = recordFromSeal(body, record.manifest_hash, await sha256Hex(p.bytes));
+  assert.equal(fromPublic.pdf_sha256, record.pdf_sha256);
+  assert.deepEqual(fromPublic.pages, [], "a public reply carries no page fingerprints");
+  assert.equal((await verifyPdf(p.bytes, { lookup: async () => fromPublic })).verdict, "exact");
+
+  // The same packet saved again: the manifest still proves, the pages are not
+  // compared because nobody sent fingerprints — said plainly, not guessed at.
+  const resaved = await sealed({}, T2);
+  const again = recordFromSeal(body, record.manifest_hash, await sha256Hex(resaved.bytes));
+  const result = await verifyPdf(resaved.bytes, { lookup: async () => again });
+  assert.equal(result.verdict, "manifest-only");
+  assert.equal(result.note, "the record carries no page fingerprints");
+
+  assert.equal(recordFromSeal({ manifest_hash: "x", deliveries: [] }, "x"), null);
+  assert.equal(recordFromSeal({ deliveries: [{ pdf_sha256: "nope" }] }, "x"), null);
 });
 
 function memEnv() {

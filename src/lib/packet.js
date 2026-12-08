@@ -133,7 +133,12 @@ export function planPages(items, settings) {
     const end = pages.length;
     ranges[it.id] = end >= start ? (start === end ? `${start}` : `${start}-${end}`) : "";
   });
-  return { pages, total: pages.length, ranges };
+  // Every sealed export ends with one record sheet, so the file is one page
+  // longer than the exhibit plan. `total` stays the exhibit count, because that
+  // is what numbers the pages inside the packet; `fileTotal` is what the file
+  // holds, and it is what the screen and share_links.page_count must say — the
+  // buyer counts the pages in the file they received.
+  return { pages, total: pages.length, fileTotal: pages.length + 1, ranges };
 }
 
 export function formatBytes(bytes) {

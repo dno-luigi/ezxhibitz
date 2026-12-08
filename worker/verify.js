@@ -60,6 +60,36 @@ export function infoOf(bytes) {
 }
 
 /**
+ * The record a public register reply stands for.
+ *
+ * GET /api/seal/<hash> answers with the delivery hashes and dates and nothing
+ * else — the page fingerprints stay in the register, because a fingerprint of a
+ * page is something you can test a guess against. So a record built from it has
+ * no pages: a file that is not one of the delivered bytes comes back
+ * manifest-only with that reason said plainly, never content-identical on
+ * evidence nobody sent.
+ *
+ * When the file matches one of several deliveries, that delivery is the record;
+ * otherwise the earliest one is, since the register is append-only.
+ */
+export function recordFromSeal(body, hash, fileSha256 = null) {
+  const list = Array.isArray(body?.deliveries)
+    ? body.deliveries.filter((d) => d && typeof d.pdf_sha256 === "string" && /^[0-9a-f]{64}$/i.test(d.pdf_sha256))
+    : [];
+  if (!list.length) return null;
+  const wanted = String(fileSha256 || "").toLowerCase();
+  const match = wanted ? list.find((d) => d.pdf_sha256.toLowerCase() === wanted) : null;
+  const oldest = [...list].sort((a, b) => String(a.exported_at || "").localeCompare(String(b.exported_at || "")))[0];
+  const pick = match || oldest;
+  return {
+    manifest_hash: String(body?.manifest_hash || hash || "").toLowerCase(),
+    pdf_sha256: pick.pdf_sha256.toLowerCase(),
+    exported_at: String(pick.exported_at || ""),
+    pages: [],
+  };
+}
+
+/**
  * Verify one PDF.
  *
  * lookup(manifestHash) resolves to the register record, or null:

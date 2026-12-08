@@ -122,7 +122,7 @@ export default function ExportStage({ b }) {
       const { url } = await upload(file);
       const createdAt = Date.now();
       await table("share_links")
-        .add({ url, file_name: file.name, page_count: b.plan.total, action: "created", remove_by: removalDate(createdAt, 30).toISOString().slice(0, 10) })
+        .add({ url, file_name: file.name, page_count: b.plan.fileTotal, action: "created", remove_by: removalDate(createdAt, 30).toISOString().slice(0, 10) })
         .catch(() => {});
       b.setShare({ url, createdAt, removed: false });
       try {
@@ -141,7 +141,7 @@ export default function ExportStage({ b }) {
   const removeLink = async () => {
     if (!share) return;
     await table("share_links")
-      .add({ url: share.url, file_name: fileNameFor(b), page_count: b.plan.total, action: "remove requested", remove_by: new Date().toISOString().slice(0, 10) })
+      .add({ url: share.url, file_name: fileNameFor(b), page_count: b.plan.fileTotal, action: "remove requested", remove_by: new Date().toISOString().slice(0, 10) })
       .catch(() => {});
     b.setShare({ ...share, removed: true });
   };
@@ -214,7 +214,8 @@ export default function ExportStage({ b }) {
         <div className="rounded-[20px] border border-line p-5 md:p-7">
           <h2 className="t-section text-ink">{COPY.ready}</h2>
           <p className="mt-2 text-muted tabular-nums">
-            {b.ready.length} {b.ready.length === 1 ? "file" : "files"} · {b.plan.total} {b.plan.total === 1 ? "page" : "pages"}
+            {b.ready.length} {b.ready.length === 1 ? "file" : "files"} · {b.plan.fileTotal}{" "}
+            {b.plan.fileTotal === 1 ? "page" : "pages"}
           </p>
 
           {blocked ? (
