@@ -68,8 +68,13 @@ async function main() {
   // The imported PDF is a real one: the builder's own output, fed back in as a file.
   const noticeItem = line("Word", "Notice of hearing", Math.max(1, Math.ceil(NOTICE.length / 43)));
   const noticeFiles = new Map([[noticeItem.id, { buffer: enc.encode(NOTICE.join("\n")).buffer, data: { lines: NOTICE } }]]);
+  // No page numbers on this one: a stamp baked into the imported file would sit
+  // beside the packet's own stamp on the same page, and the fixture would then show
+  // two numbering truths of its own making. The builder's own stamp is the real one.
   const importedBytes = new Uint8Array(
-    await (await buildPacket([noticeItem], noticeFiles, SETTINGS)).arrayBuffer(),
+    await (
+      await buildPacket([noticeItem], noticeFiles, { ...SETTINGS, pageNumbers: false })
+    ).arrayBuffer(),
   );
   const importedPages = (await inspectPages(importedBytes)).pages.length;
 

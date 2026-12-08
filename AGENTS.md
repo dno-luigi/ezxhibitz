@@ -55,11 +55,13 @@ from one origin on Cloudflare. The browser reaches the API through `location.ori
   export, so a packet built on a preview would print an address that dies with it.
   Changing the origin after the first production export orphans every packet
   already handed over.
-- **The screen counts the file.** `planPages` reports `total` (exhibit pages, what
-  numbers the pages inside the packet) and `fileTotal` (`total` plus the one record
-  sheet). Anything that describes the downloaded file — the page count on screen,
-  `share_links.page_count`, the `pages` sent with an export — uses `fileTotal`.
-  `total` is only for the stamp.
+- **One numbering truth.** `planPages` reports `total` (the pages it plans) and
+  `fileTotal` (`total` plus the one record sheet). Everything that describes the
+  downloaded file uses `fileTotal`: the page count on screen, the preview caption and
+  mock stamps, `share_links.page_count`, the `pages` sent with an export, and the
+  stamp inside the PDF. The last stamped page reads "Page 8 of 9" and the record sheet
+  is the unnumbered ninth. A build with no sheet (`buildPacket` without a seal) stamps
+  `total`, because it must not claim a page it did not write.
 
 ## Checks
 

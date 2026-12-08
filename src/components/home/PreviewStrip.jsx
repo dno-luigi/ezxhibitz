@@ -9,7 +9,10 @@ import { COPY } from "../../data/business";
 export default function PreviewStrip({ b, className, maxHeight = "max-h-[560px]" }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const { pages, total } = b.plan;
+  const { pages, total, fileTotal } = b.plan;
+  // One numbering truth (Gate 0, decision 5): the caption and the mock page stamps
+  // count the file, record sheet included. The tiles draw the exhibit pages, which
+  // are the ones the sheet is the ninth page of.
 
   const openPreview = async () => {
     setFailed(false);
@@ -34,7 +37,7 @@ export default function PreviewStrip({ b, className, maxHeight = "max-h-[560px]"
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="t-label text-[16px] text-ink">{COPY.preview}</h3>
         <span className="t-meta tabular-nums text-muted">
-          {total} {total === 1 ? "page" : "pages"}
+          {fileTotal} {fileTotal === 1 ? "page" : "pages"}
         </span>
       </div>
       {total ? (
@@ -44,7 +47,7 @@ export default function PreviewStrip({ b, className, maxHeight = "max-h-[560px]"
         >
           {pages.slice(0, 200).map((p, i) => (
             <li key={`${p.itemId}-${p.type}-${p.k ?? "s"}`}>
-              <PageTile page={p} number={i + 1} total={total} settings={b.settings} />
+              <PageTile page={p} number={i + 1} total={fileTotal} settings={b.settings} />
             </li>
           ))}
         </ol>

@@ -208,7 +208,17 @@ test("the page count on screen is the page count of the file, record sheet inclu
   assert.equal(plan.total, 3, "two exhibit pages and one slip sheet");
   assert.equal(plan.fileTotal, 4, "plus the record sheet");
   const { bytes } = await sealed();
-  assert.equal((await inspectPages(bytes)).pages.length, plan.fileTotal, "the file holds what the screen said");
+  const { pages } = await inspectPages(bytes);
+  assert.equal(pages.length, plan.fileTotal, "the file holds what the screen said");
+  // Decision 5: the stamp counts the same file, and the sheet it counts is unnumbered.
+  assert.match(pages[0].text, /Page 1 of 4/, "the first exhibit page counts the sheet");
+  assert.ok(!/Page \d+ of \d+/.test(pages[pages.length - 1].text), "the record sheet carries no number");
+
+  // A build with no sheet must not claim a page it did not write.
+  const plain = new Uint8Array(await (await buildPacket(items, packet().files, SETTINGS)).arrayBuffer());
+  const bare = await inspectPages(plain);
+  assert.equal(bare.pages.length, plan.total);
+  assert.match(bare.pages[0].text, /Page 1 of 3/, "counts only what it wrote");
 });
 
 test("a public register reply proves the delivered bytes, and says what it cannot prove", async () => {

@@ -221,17 +221,22 @@ class Writer {
 }
 
 // items: the ready items in packet order. files: Map id -> { buffer, data }.
-// seal: { hash, title, checkUrl, timestamp } — omitted for the plain preview.
+// seal: { hash, title, checkUrl, timestamp } — omitted for a build with no record sheet.
 export async function buildPacket(items, files, settings, seal = null) {
   const plan = planPages(items, settings);
   const W = new Writer();
   const F = W.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   const B = W.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
   const fontRes = `/Font << /EPBF ${F} 0 R /EPBB ${B} 0 R >>`;
+  // One numbering truth (Gate 0, decision 5): the stamp counts the file. A sealed
+  // export ends with the record sheet, so the last stamped page reads "Page 8 of 9"
+  // and the sheet itself carries no number. An unsealed build writes no sheet, so
+  // it counts only the pages it actually writes.
+  const pageTotal = plan.total + (seal ? 1 : 0);
   let pageNo = 0;
   const stamp = (w, h, tag) => {
     pageNo++;
-    return stampOps(w, h, { pageNo, total: plan.total, tag, settings });
+    return stampOps(w, h, { pageNo, total: pageTotal, tag, settings });
   };
 
   const ex = exhibitMap(items);
