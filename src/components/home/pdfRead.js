@@ -124,10 +124,14 @@ export async function parsePdf(u8) {
   const skip = new Set();
   let root = null;
   let encrypted = false;
-  const tIdx = s.lastIndexOf("trailer");
-  if (tIdx >= 0) {
-    const e = entries(s.slice(tIdx, tIdx + 4096));
-    if (e.Root) root = refNum(e.Root.value);
+  // Every trailer, not just the last one. A linearized file (qpdf --linearize, and
+  // Acrobat with fast-web-view on) carries a trailer at the head and ends with one
+  // that may omit /Root, because the head one already declared it. Reading only the
+  // tail trailer made such a file unreadable, which is a fault in this reader and
+  // not in the packet.
+  for (const t of s.matchAll(/\btrailer\b/g)) {
+    const e = entries(s.slice(t.index, t.index + 4096));
+    if (e.Root && root == null) root = refNum(e.Root.value);
     if (e.Encrypt) encrypted = true;
   }
 
