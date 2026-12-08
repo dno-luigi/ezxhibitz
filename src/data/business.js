@@ -80,6 +80,8 @@ export const COPY = {
   errUnreadable: "This file could not be read. The rest of your packet is unchanged.",
   errPreview: "Preview is unavailable. Your work is kept. Retry.",
   errExport: "Export is unavailable. Your work is kept. Retry.",
+  errSeal: "Your packet was not handed over. The server could not record its seal, so the check address on it would not answer. Your work is kept.",
+  errSealRetry: "Try again",
   payTitle: "Your free packets are used",
   payBody: "You can keep adding, arranging and previewing this one. Buy a packet when you are ready to export it.",
   payCode: "Already paid? Enter the code we sent you.",

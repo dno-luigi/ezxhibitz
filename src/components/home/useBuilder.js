@@ -192,7 +192,9 @@ export function useBuilder() {
   // PDF exists, so the hash describes what was filed and not how it was rendered.
   // The result carries the blob and everything the register needs, and the caller
   // uses the same bytes for the download and the share link.
-  const build = async () => {
+  // preview: true writes the sheet that says the packet is not registered. Only the
+  // preview uses it; an export is the call that registers the seal.
+  const build = async ({ preview = false } = {}) => {
     const [{ buildPacket }, { manifestFor, sha256Hex }, { inspectPages }] = await Promise.all([
       loadBuild(),
       loadManifest(),
@@ -201,12 +203,14 @@ export function useBuilder() {
     const manifest = await manifestFor(ready, files.current, settings);
     const timestamp = new Date().toISOString();
     // The fixed origin, not the page's own: this address is printed into the file.
-    const checkUrl = checkUrlFor(manifest.hash);
+    // A preview prints none: no register has the hash yet, so the address would lie.
+    const checkUrl = preview ? "" : checkUrlFor(manifest.hash);
     const blob = await buildPacket(ready, files.current, settings, {
       hash: manifest.hash,
       title: ready[0]?.title || "Packet",
       checkUrl,
       timestamp,
+      preview,
     });
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const { pages } = await inspectPages(bytes);

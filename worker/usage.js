@@ -61,20 +61,29 @@ const MAX_PAGES = 5000;
  */
 function sealFrom(body) {
   const s = body && typeof body.seal === "object" && body.seal ? body.seal : null;
-  if (!s) return null;
+  if (!s) return { seal: null, why: "the request carried no seal" };
   const manifestHash = String(s.manifestHash || "").toLowerCase();
   const pdfSha256 = String(s.pdfSha256 || "").toLowerCase();
-  if (!HEX64.test(manifestHash) || !HEX64.test(pdfSha256)) return null;
+  if (!HEX64.test(manifestHash) || !HEX64.test(pdfSha256)) {
+    // Named, not guessed at: the packet prints an address that would answer nothing.
+    return {
+      seal: null,
+      why: `the manifest hash or the PDF hash is missing or not 64 hex characters (manifest ${manifestHash.slice(0, 12) || "empty"}, pdf ${pdfSha256.slice(0, 12) || "empty"})`,
+    };
+  }
   const pages = Array.isArray(s.pages)
     ? s.pages.map((p) => String(p || "").toLowerCase()).filter((p) => HEX64.test(p)).slice(0, MAX_PAGES)
     : [];
   return {
-    manifestHash,
-    pdfSha256,
-    pages,
-    manifest: typeof s.manifest === "string" ? s.manifest.slice(0, MAX_MANIFEST) : "",
-    checkUrl: typeof s.checkUrl === "string" ? s.checkUrl.slice(0, 300) : "",
-    exportedAt: typeof s.exportedAt === "string" && s.exportedAt ? s.exportedAt.slice(0, 40) : nowIso(),
+    seal: {
+      manifestHash,
+      pdfSha256,
+      pages,
+      manifest: typeof s.manifest === "string" ? s.manifest.slice(0, MAX_MANIFEST) : "",
+      checkUrl: typeof s.checkUrl === "string" ? s.checkUrl.slice(0, 300) : "",
+      exportedAt: typeof s.exportedAt === "string" && s.exportedAt ? s.exportedAt.slice(0, 40) : nowIso(),
+    },
+    why: "",
   };
 }
 
@@ -86,10 +95,21 @@ function sealFrom(body) {
  * A register that could not be written is reported, not hidden: the packet has
  * already been handed over by then, and the reply says whether its record exists.
  */
-async function recordSeal(env, seal, role, ip) {
-  if (!seal || !env.DB) return false;
+async function recordSeal(env, seal, role, ip, why) {
+  if (!seal) {
+    console.error("seal not registered:", why || "the export sent no usable seal");
+    return false;
+  }
+  if (!env.DB) {
+    console.error("seal not registered: this deployment has no DB binding, so the register cannot be reached");
+    return false;
+  }
+  const who = `manifest hash ${seal.manifestHash}, pdf hash ${seal.pdfSha256}, role ${role || "customer"}`;
   try {
-    await env.DB.prepare(
+    // The `changes` count is read, not assumed. OR IGNORE writes no row and reports
+    // success when a constraint refuses one, which is how a register says yes and
+    // holds nothing.
+    const res = await env.DB.prepare(
       "INSERT OR IGNORE INTO seals (manifest_hash, pdf_sha256, manifest, pages, check_url, exported_at, role, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
       .bind(
@@ -104,9 +124,29 @@ async function recordSeal(env, seal, role, ip) {
         nowIso(),
       )
       .run();
-    return true;
+    const changes = Number(res?.meta?.changes ?? res?.changes ?? 0);
+    if (changes > 0) return true;
+
+    // No row written. Either it was already there (a true re-export, which is
+    // registered) or the table refused the row. Only a read can tell them apart.
+    const found = await env.DB.prepare(
+      "SELECT pdf_sha256 FROM seals WHERE manifest_hash = ? AND pdf_sha256 = ?",
+    )
+      .bind(seal.manifestHash, seal.pdfSha256)
+      .first();
+    if (found) return true;
+    console.error(
+      `seal not registered: the insert was ignored and no row was written. Reason: the seals table refused the row, by a NOT NULL or CHECK constraint. ${who}`,
+    );
+    return false;
   } catch (err) {
-    console.error("seal not registered:", err && err.message ? err.message : err);
+    const name = (err && err.name) || "Error";
+    const message = (err && err.message) || String(err);
+    const cause = err && err.cause ? (err.cause.message || String(err.cause)) : "";
+    console.error(
+      `seal not registered: the insert threw. ${name}: ${message}${cause ? ` (cause: ${cause})` : ""}. ${who}`,
+    );
+    if (err && err.stack) console.error(err.stack);
     return false;
   }
 }
@@ -260,7 +300,7 @@ export async function handleUsage(request, env, body) {
   const fp = await fingerprint(s);
   const sig = SIG.test(String(body.sig || "")) ? String(body.sig) : "";
   const pages = Math.max(0, Math.min(100_000, Math.round(Number(body.pages) || 0)));
-  const seal = sealFrom(body);
+  const { seal, why: sealWhy } = sealFrom(body);
 
   if (op === "status") {
     const record = await findRecord(env, s, fp, sig);
@@ -312,7 +352,7 @@ export async function handleUsage(request, env, body) {
     entry.owner = true;
     record.exports = [entry, ...(record.exports || [])];
     await save(env, record, s, fp, ip, sig);
-    const registered = await recordSeal(env, seal, role, ip);
+    const registered = await recordSeal(env, seal, role, ip, sealWhy);
     return json({ ...view(record, sig), role, owner: true, allowed: true, reason: "owner", registered });
   }
 
@@ -334,6 +374,6 @@ export async function handleUsage(request, env, body) {
 
   record.exports = [entry, ...(record.exports || [])];
   await save(env, record, s, fp, ip, sig);
-  const registered = await recordSeal(env, seal, role, ip);
+  const registered = await recordSeal(env, seal, role, ip, sealWhy);
   return json({ ...view(record, sig), role, allowed: true, reason, registered });
 }

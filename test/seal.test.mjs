@@ -249,10 +249,18 @@ test("a public register reply proves the delivered bytes, and says what it canno
   assert.equal(recordFromSeal({ deliveries: [{ pdf_sha256: "nope" }] }, "x"), null);
 });
 
-function memEnv() {
+/**
+ * The Worker's stores as Maps. The seals table behaves as D1 does: INSERT OR IGNORE
+ * reports success with meta.changes = 0 when the row is already there, and `first`
+ * reads back what was written — which is what decides "registered" now.
+ * failInsert makes the write throw; ignoreInsert makes it vanish silently, the way a
+ * refused constraint does.
+ */
+function memEnv({ failInsert = null, ignoreInsert = false } = {}) {
   const kv = new Map();
   const r2 = new Map();
   const writes = [];
+  const seals = new Map();
   const DB = {
     prepare(sql) {
       const stmt = {
@@ -264,10 +272,16 @@ function memEnv() {
         },
         run: async () => {
           writes.push({ sql, args: stmt.args });
-          return { success: true };
+          if (!/INSERT OR IGNORE INTO seals/.test(sql)) return { success: true, meta: { changes: 1 } };
+          if (failInsert) throw failInsert;
+          if (ignoreInsert) return { success: true, meta: { changes: 0 } };
+          const key = `${stmt.args[0]}|${stmt.args[1]}`;
+          if (seals.has(key)) return { success: true, meta: { changes: 0 } };
+          seals.set(key, { pdf_sha256: stmt.args[1] });
+          return { success: true, meta: { changes: 1 } };
         },
         all: async () => ({ results: [] }),
-        first: async () => null,
+        first: async () => seals.get(`${stmt.args[0]}|${stmt.args[1]}`) || null,
       };
       return stmt;
     },
@@ -287,7 +301,21 @@ function memEnv() {
       },
     },
     writes,
+    seals,
   };
+}
+
+/** Run `fn` with console.error captured, so a test can read what the Worker logged. */
+async function captureErrors(fn) {
+  const logged = [];
+  const real = console.error;
+  console.error = (...args) => logged.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(" "));
+  try {
+    await fn();
+  } finally {
+    console.error = real;
+  }
+  return logged;
 }
 
 const usageReq = () =>
@@ -356,4 +384,106 @@ test("a refused export registers nothing", async () => {
   const out = await refused.json();
   assert.equal(out.allowed, false);
   assert.equal(writes.filter((w) => w.sql.includes("seals")).length, before, "nothing registered for a packet not handed over");
+});
+
+/** A seal the Worker accepts whole: two 64-hex hashes and nothing else wrong. */
+async function goodSeal(p) {
+  return {
+    manifestHash: p.manifest.hash,
+    manifest: p.manifest.json,
+    pdfSha256: await sha256Hex(p.bytes),
+    pages: [],
+    exportedAt: T1,
+    checkUrl: `${CHECK}/${p.manifest.hash}`,
+  };
+}
+
+// The production failure of 2026-12-08 (NOTEPAD AO): the packet printed a check
+// address and the register held no row. A failed write must now say so, in the
+// reply and in the log, or the export screen cannot refuse the packet.
+test("an insert that throws is reported as not registered, with the error and its reason", async () => {
+  const p = await sealed();
+  const { env } = memEnv({ failInsert: new Error("D1_ERROR: no such table: main.seals") });
+  const body = { op: "consume", pages: 2, sig: "f1e2d3c4", seal: await goodSeal(p) };
+  let out;
+  const logged = await captureErrors(async () => {
+    out = await (await handleUsage(usageReq(), env, body)).json();
+  });
+
+  assert.equal(out.allowed, true, "the export itself is still allowed");
+  assert.equal(out.registered, false, "and the packet is not registered");
+  assert.ok(logged.some((l) => /seal not registered: the insert threw\. Error: D1_ERROR: no such table: main\.seals/.test(l)), "the log names the error");
+  assert.ok(logged.some((l) => l.includes(`manifest hash ${p.manifest.hash}`)), "and the record it was for");
+});
+
+test("an insert that D1 ignores writes no row, and that is not reported as registered", async () => {
+  const p = await sealed();
+  const { env, seals } = memEnv({ ignoreInsert: true });
+  const body = { op: "consume", pages: 2, sig: "f1e2d3c5", seal: await goodSeal(p) };
+  let out;
+  const logged = await captureErrors(async () => {
+    out = await (await handleUsage(usageReq(), env, body)).json();
+  });
+
+  assert.equal(seals.size, 0, "nothing was written");
+  assert.equal(out.registered, false);
+  assert.ok(logged.some((l) => /the insert was ignored and no row was written/.test(l)), "the reason is logged");
+});
+
+test("a seal the Worker refuses to parse is logged, not swallowed", async () => {
+  const { env } = memEnv();
+  const body = { op: "consume", pages: 1, sig: "f1e2d3c6", seal: { manifestHash: "abc", pdfSha256: "def" } };
+  let out;
+  const logged = await captureErrors(async () => {
+    out = await (await handleUsage(usageReq(), env, body)).json();
+  });
+  assert.equal(out.registered, false);
+  assert.ok(logged.some((l) => /not 64 hex characters/.test(l)), "the log says which hash was wrong");
+});
+
+// The flag only guards the packet if the screen obeys it. Reading the source is the
+// check this repository uses for the export path (see the check-address test above).
+test("the export screen refuses to hand over a packet the server did not register", async () => {
+  const source = await readFile(new URL("../src/components/home/ExportStage.jsx", import.meta.url), "utf8");
+  const guard = source.indexOf("next.registered === false");
+  assert.ok(guard > 0, "the registered flag is read");
+  assert.ok(guard < source.indexOf("URL.createObjectURL"), "before the file is handed over");
+  assert.ok(source.includes('setError("seal")'), "and it shows the seal error");
+  assert.ok(source.includes("COPY.errSeal"), "with its own wording, not the generic one");
+  const copy = await readFile(new URL("../src/data/business.js", import.meta.url), "utf8");
+  assert.match(copy, /errSeal: "Your packet was not handed over\./, "the wording says the packet did not leave");
+});
+
+// The preview is the path the first production packet took (NOTEPAD AO): it never
+// asks the server, so its sheet must not read like a delivered one.
+test("a preview prints PREVIEW - NOT REGISTERED, and no check address", async () => {
+  const { items, files } = packet();
+  const manifest = await manifestFor(items, files, SETTINGS);
+  const build = async (seal) =>
+    new Uint8Array(
+      await (await buildPacket(items, files, SETTINGS, { hash: manifest.hash, title: items[0].title, timestamp: T1, ...seal })).arrayBuffer(),
+    );
+
+  const previewBytes = await build({ preview: true, checkUrl: "" });
+  const preview = await inspectPages(previewBytes);
+  const sheet = preview.pages[preview.pages.length - 1].text;
+  assert.ok(sheet.includes("PREVIEW - NOT REGISTERED"), "the sheet says what it is");
+  assert.ok(sheet.includes("Preview built"), "and does not claim to be an export");
+  assert.ok(!sheet.includes("Check the record at"), "no address, because no record exists");
+  assert.ok(!sheet.includes(CHECK_ORIGIN));
+  assert.ok(!bytesToStr(previewBytes).includes("/EZCheck"), "and none in the file either");
+  assert.ok(sheet.includes(groupedHash(manifest.hash)), "the hash stays: it describes the exhibits");
+
+  const deliveredBytes = await build({ checkUrl: checkUrlFor(manifest.hash) });
+  const delivered = await inspectPages(deliveredBytes);
+  const real = delivered.pages[delivered.pages.length - 1].text;
+  assert.ok(real.includes(CHECK_ORIGIN), "a real export still prints the address");
+  assert.ok(!real.includes("PREVIEW"), "and never the preview label");
+  assert.equal(preview.pages.length, delivered.pages.length, "the same packet, one page count");
+
+  // And only the preview asks for the preview sheet.
+  const strip = await readFile(new URL("../src/components/home/PreviewStrip.jsx", import.meta.url), "utf8");
+  assert.ok(strip.includes("b.build({ preview: true })"), "the preview says so when it builds");
+  const stage = await readFile(new URL("../src/components/home/ExportStage.jsx", import.meta.url), "utf8");
+  assert.ok(!stage.includes("preview: true"), "the export path never does");
 });

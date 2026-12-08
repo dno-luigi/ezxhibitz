@@ -84,11 +84,22 @@ export default function ExportStage({ b }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Count this export on the server, and register its seal. False means no packet is available. */
+  /**
+   * Count this export on the server, and register its seal. False means no packet is
+   * handed over: either nothing is left, or the register did not take the seal.
+   */
   const takePacket = async (seal) => {
     const next = await quota.consume(b, seal);
     setAllowance(next);
-    return next.allowed !== false;
+    if (next.allowed === false) return false;
+    // The packet prints a check address. When the server says its seal was not
+    // written, that address answers "no packet carries that hash", so the file does
+    // not leave this page.
+    if (next.registered === false) {
+      setError("seal");
+      return false;
+    }
+    return true;
   };
 
   const download = async () => {
@@ -282,13 +293,13 @@ export default function ExportStage({ b }) {
 
           {error ? (
             <p role="alert" className="mt-4 flex flex-wrap items-center gap-2 text-[15px] text-ink">
-              {COPY.errExport.replace(" Retry.", "")}
+              {error === "seal" ? COPY.errSeal : COPY.errExport.replace(" Retry.", "")}
               <button
                 type="button"
                 onClick={error === "share" ? createLink : download}
                 className="min-h-11 font-semibold text-primary underline underline-offset-2"
               >
-                Retry
+                {error === "seal" ? COPY.errSealRetry : "Retry"}
               </button>
             </p>
           ) : null}

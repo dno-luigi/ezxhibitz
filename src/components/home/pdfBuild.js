@@ -80,7 +80,14 @@ function sheetOps(seal) {
   o += center("This sheet is part of the packet. The hash above commits to the exhibits,", 10, y, { rgb: "0.2 0.25 0.23" });
   o += center("their order and the settings the packet was built from.", 10, y - 15, { rgb: "0.2 0.25 0.23" });
   o += center("It is not a hash of this file, so it survives being saved again.", 10, y - 30, { rgb: "0.2 0.25 0.23" });
-  if (seal.checkUrl) {
+  if (seal.preview) {
+    // A preview is not registered, and the sheet says so in the place the check
+    // address would sit. A preview that looks sealed is a forgery tool; one that
+    // says what it is, is a tool. (The writer maps the long dash to a hyphen: the
+    // sheet's font is WinAnsi, so the line prints as PREVIEW - NOT REGISTERED.)
+    o += center("PREVIEW \u2014 NOT REGISTERED", 13, y - 70, { bold: true, rgb: "0.545 0.184 0.145" });
+    o += center("This file has no record. Export the packet to register it.", 10, y - 88, { rgb: "0.34 0.41 0.38" });
+  } else if (seal.checkUrl) {
     // The address is printed whole, split before the hash rather than truncated:
     // a shortened address is one nobody can type back.
     const url = String(seal.checkUrl);
@@ -89,7 +96,11 @@ function sheetOps(seal) {
     o += center(url.slice(0, cut), 11, y - 78, { bold: true, rgb: "0.055 0.478 0.329" });
     if (url.slice(cut)) o += center(url.slice(cut), 10, y - 93, { bold: true, rgb: "0.055 0.478 0.329" });
   }
-  if (seal.timestamp) o += center(`Exported ${seal.timestamp.slice(0, 10)}`, 10, y - 118, { rgb: "0.34 0.41 0.38" });
+  if (seal.timestamp) {
+    // An export is an export; a preview is not one, so it does not claim the word.
+    const when = seal.preview ? "Preview built" : "Exported";
+    o += center(`${when} ${seal.timestamp.slice(0, 10)}`, 10, y - 118, { rgb: "0.34 0.41 0.38" });
+  }
   return o;
 }
 
@@ -221,7 +232,9 @@ class Writer {
 }
 
 // items: the ready items in packet order. files: Map id -> { buffer, data }.
-// seal: { hash, title, checkUrl, timestamp } — omitted for a build with no record sheet.
+// seal: { hash, title, checkUrl, timestamp, preview } — omitted for a build with no
+// record sheet. preview: true means the sheet says the packet is not registered and
+// prints no check address, because nothing was sent to the register.
 export async function buildPacket(items, files, settings, seal = null) {
   const plan = planPages(items, settings);
   const W = new Writer();

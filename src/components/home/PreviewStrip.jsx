@@ -19,7 +19,9 @@ export default function PreviewStrip({ b, className, maxHeight = "max-h-[560px]"
     setBusy(true);
     const win = window.open("", "_blank");
     try {
-      const { blob } = await b.build();
+      // The same packet, labeled as what it is: not registered. This path never
+      // asks the server, so its sheet must not print a check address.
+      const { blob } = await b.build({ preview: true });
       const url = URL.createObjectURL(blob);
       if (win) win.location.href = url;
       else window.location.assign(url);
