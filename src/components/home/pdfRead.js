@@ -114,24 +114,39 @@ export async function parsePdf(u8) {
       }
       eo = s.indexOf("endobj", end);
       if (eo < 0) eo = s.length;
-      objs.set(num, { dict, stream: s.slice(start, end) });
+      objs.set(num, { dict, stream: s.slice(start, end), at: m.index });
     } else {
-      objs.set(num, { dict: s.slice(p, eo).trim(), stream: null });
+      objs.set(num, { dict: s.slice(p, eo).trim(), stream: null, at: m.index });
     }
     re.lastIndex = eo + 6;
   }
 
   const skip = new Set();
   let root = null;
+  let rootAt = -1;
   let encrypted = false;
-  // Every trailer, not just the last one. A linearized file (qpdf --linearize, and
-  // Acrobat with fast-web-view on) carries a trailer at the head and ends with one
-  // that may omit /Root, because the head one already declared it. Reading only the
-  // tail trailer made such a file unreadable, which is a fault in this reader and
-  // not in the packet.
+  // Every trailer, not just the last one, and of those the newest that names /Root
+  // wins — the one furthest into the file, not the first or last one met. Two shapes
+  // of packet put more than one trailer in the same file, and they disagree about
+  // which end carries /Root:
+  //   - a linearized file (qpdf --linearize, Acrobat with fast web view on) declares
+  //     /Root in a trailer at the head and ends with one that may omit it, because
+  //     the head one already did. A trailer without /Root therefore decides nothing,
+  //     neither winning nor losing;
+  //   - an incrementally updated file (any reader that saves in place) keeps the
+  //     trailer it started with and appends a newer one that names the catalog the
+  //     document now is. Reading the first trailer answers with the old catalog.
+  // Reading only the last trailer made a linearized file unreadable; reading only the
+  // first reports a stale catalog for an updated one. Position decides, not order.
+  const takeRoot = (e, at) => {
+    const num = refNum(e.Root?.value);
+    if (num == null || at < rootAt) return;
+    rootAt = at;
+    root = num;
+  };
   for (const t of s.matchAll(/\btrailer\b/g)) {
     const e = entries(s.slice(t.index, t.index + 4096));
-    if (e.Root && root == null) root = refNum(e.Root.value);
+    takeRoot(e, t.index);
     if (e.Encrypt) encrypted = true;
   }
 
@@ -140,7 +155,7 @@ export async function parsePdf(u8) {
     if (/\/Type\s*\/XRef\b/.test(o.dict) && o.stream != null) {
       skip.add(num);
       const e = entries(o.dict);
-      if (!root && e.Root) root = refNum(e.Root.value);
+      takeRoot(e, o.at ?? 0);
       if (e.Encrypt) encrypted = true;
     } else if (/\/Type\s*\/ObjStm\b/.test(o.dict) && o.stream != null) {
       skip.add(num);
