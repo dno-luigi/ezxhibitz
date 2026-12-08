@@ -33,8 +33,27 @@ from one origin on Cloudflare. The browser reaches the API through `location.ori
   commit or paste a value. Locally they belong in `.dev.vars`, which is ignored.
 - **Verify:** `node --test test/owner.test.mjs`, then `npm run build`.
 
+## Packet sealing
+
+- **Hash the original, never the JPEG.** The manifest is SHA-256 of each file's
+  `f.buffer`, taken before `buildPacket()` runs. `imageToJpeg()` is lossy and
+  engine-dependent; a hash of it would not survive a different machine.
+- **Nothing in the manifest varies between runs.** No timestamp, no path, no
+  locale-formatted number, no browser. One of those makes "two exports of the
+  same state carry the same hash" false.
+- **The writer stays reproducible.** One export timestamp is passed in; `/ID` is
+  derived from the manifest hash; there is no `new Date()` and no random byte
+  inside `Writer`. Two exports with the same timestamp are byte-identical.
+- **One record per delivery, never rewritten.** `seals` is keyed by
+  `(manifest_hash, pdf_sha256)` and written with `INSERT OR IGNORE`. A re-export
+  with a newer timestamp is its own row.
+- **One build per state.** `ExportStage` builds once and reuses the bytes for the
+  download and the share link, so the registered hash is the file the person got.
+
 ## Checks
 
     npm ci
     npm run build
     node --test test/owner.test.mjs
+    node --test test/seal.test.mjs
+    node scripts/verify.mjs <packet.pdf> [--registry records.json]

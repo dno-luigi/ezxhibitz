@@ -49,6 +49,67 @@ const RECORD = (id) => `usage/${id}.json`;
 const ALIAS = (kind, key) => `alias:${kind}:${key}`;
 const CODE = (code) => `code:${code}`;
 const SIG = /^[0-9a-f]{4,32}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const MAX_MANIFEST = 64 * 1024;
+const MAX_PAGES = 5000;
+
+/**
+ * The seal the browser built: a manifest hash, the manifest itself, the hash of the
+ * PDF it produced, and one fingerprint per exhibit page. Anything malformed is
+ * dropped whole rather than stored half-right — a register that keeps a broken
+ * record is worse than one that keeps none.
+ */
+function sealFrom(body) {
+  const s = body && typeof body.seal === "object" && body.seal ? body.seal : null;
+  if (!s) return null;
+  const manifestHash = String(s.manifestHash || "").toLowerCase();
+  const pdfSha256 = String(s.pdfSha256 || "").toLowerCase();
+  if (!HEX64.test(manifestHash) || !HEX64.test(pdfSha256)) return null;
+  const pages = Array.isArray(s.pages)
+    ? s.pages.map((p) => String(p || "").toLowerCase()).filter((p) => HEX64.test(p)).slice(0, MAX_PAGES)
+    : [];
+  return {
+    manifestHash,
+    pdfSha256,
+    pages,
+    manifest: typeof s.manifest === "string" ? s.manifest.slice(0, MAX_MANIFEST) : "",
+    checkUrl: typeof s.checkUrl === "string" ? s.checkUrl.slice(0, 300) : "",
+    exportedAt: typeof s.exportedAt === "string" && s.exportedAt ? s.exportedAt.slice(0, 40) : nowIso(),
+  };
+}
+
+/**
+ * Write the seal into the register. Append-only: the key is (manifest hash, PDF
+ * hash) and the insert never replaces, so a re-export of the same state with a
+ * different timestamp becomes its own row and no earlier row moves.
+ *
+ * A register that could not be written is reported, not hidden: the packet has
+ * already been handed over by then, and the reply says whether its record exists.
+ */
+async function recordSeal(env, seal, role, ip) {
+  if (!seal || !env.DB) return false;
+  try {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO seals (manifest_hash, pdf_sha256, manifest, pages, check_url, exported_at, role, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+      .bind(
+        seal.manifestHash,
+        seal.pdfSha256,
+        seal.manifest,
+        JSON.stringify(seal.pages),
+        seal.checkUrl || null,
+        seal.exportedAt,
+        role || "customer",
+        ip,
+        nowIso(),
+      )
+      .run();
+    return true;
+  } catch (err) {
+    console.error("seal not registered:", err && err.message ? err.message : err);
+    return false;
+  }
+}
 
 function readSignals(request) {
   const headers = request.headers;
@@ -199,6 +260,7 @@ export async function handleUsage(request, env, body) {
   const fp = await fingerprint(s);
   const sig = SIG.test(String(body.sig || "")) ? String(body.sig) : "";
   const pages = Math.max(0, Math.min(100_000, Math.round(Number(body.pages) || 0)));
+  const seal = sealFrom(body);
 
   if (op === "status") {
     const record = await findRecord(env, s, fp, sig);
@@ -250,7 +312,8 @@ export async function handleUsage(request, env, body) {
     entry.owner = true;
     record.exports = [entry, ...(record.exports || [])];
     await save(env, record, s, fp, ip, sig);
-    return json({ ...view(record, sig), role, owner: true, allowed: true, reason: "owner" });
+    const registered = await recordSeal(env, seal, role, ip);
+    return json({ ...view(record, sig), role, owner: true, allowed: true, reason: "owner", registered });
   }
 
   if (isRevision(record, sig)) {
@@ -271,5 +334,6 @@ export async function handleUsage(request, env, body) {
 
   record.exports = [entry, ...(record.exports || [])];
   await save(env, record, s, fp, ip, sig);
-  return json({ ...view(record, sig), role, allowed: true, reason });
+  const registered = await recordSeal(env, seal, role, ip);
+  return json({ ...view(record, sig), role, allowed: true, reason, registered });
 }

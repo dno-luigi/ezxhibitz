@@ -16,7 +16,7 @@ export default function PreviewStrip({ b, className, maxHeight = "max-h-[560px]"
     setBusy(true);
     const win = window.open("", "_blank");
     try {
-      const blob = await b.build();
+      const { blob } = await b.build();
       const url = URL.createObjectURL(blob);
       if (win) win.location.href = url;
       else window.location.assign(url);

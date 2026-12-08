@@ -7,6 +7,8 @@ import * as idb from "./idb";
 // The PDF/Word reading and PDF writing code downloads only when it is needed.
 const loadProcess = () => import("./process");
 const loadBuild = () => import("./pdfBuild");
+const loadManifest = () => import("./manifest");
+const loadFingerprint = () => import("./fingerprint");
 
 const DRAFT = "epb-draft-v1";
 const SETTINGS = "epb-settings-v1";
@@ -185,9 +187,41 @@ export function useBuilder() {
 
   const ready = items.filter((i) => i.status === "ready");
   const plan = planPages(ready, settings);
+  // One build, sealed. The manifest is taken from the original buffers before the
+  // PDF exists, so the hash describes what was filed and not how it was rendered.
+  // The result carries the blob and everything the register needs, and the caller
+  // uses the same bytes for the download and the share link.
   const build = async () => {
-    const { buildPacket } = await loadBuild();
-    return buildPacket(ready, files.current, settings);
+    const [{ buildPacket }, { manifestFor, sha256Hex }, { inspectPages }] = await Promise.all([
+      loadBuild(),
+      loadManifest(),
+      loadFingerprint(),
+    ]);
+    const manifest = await manifestFor(ready, files.current, settings);
+    const timestamp = new Date().toISOString();
+    const checkUrl = `${location.origin}/api/seal/${manifest.hash}`;
+    const blob = await buildPacket(ready, files.current, settings, {
+      hash: manifest.hash,
+      title: ready[0]?.title || "Packet",
+      checkUrl,
+      timestamp,
+    });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const { pages } = await inspectPages(bytes);
+    return {
+      blob,
+      seal: {
+        manifestHash: manifest.hash,
+        manifest: manifest.json,
+        pdfSha256: await sha256Hex(bytes),
+        // The sheet carries the hash, so it is fingerprinted separately and left
+        // out of the list a re-save is compared against.
+        pages: pages.slice(0, -1).map((p) => p.fingerprint),
+        sheet: pages.length ? pages[pages.length - 1].fingerprint : null,
+        exportedAt: timestamp,
+        checkUrl,
+      },
+    };
   };
 
   return {

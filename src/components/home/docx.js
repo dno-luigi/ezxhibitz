@@ -1,5 +1,5 @@
 // Reads the text of a .docx file (a zip) and lays it out into PDF lines.
-import { inflateBytes, fail, pdfSafe, textWidth } from "./bytes";
+import { inflateBytes, fail, pdfSafe, textWidth } from "./bytes.js";
 
 export const TEXT_SIZE = 11;
 export const LEADING = 15;

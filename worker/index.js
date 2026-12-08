@@ -11,6 +11,7 @@
 //   POST /api/site/:siteId/usage   { op, sig, pages }        -> free-packet allowance
 //   POST /api/owner/session        X-Owner-Code header       -> owner session cookie
 //   POST /api/pay/received         X-Pay-Key header          -> a packet code for a payment
+//   GET  /api/seal/:manifestHash                             -> what a packet's sheet points at
 //   GET  /f/:id                                              -> the shared file
 //   POST /api/site/:siteId/hit | errors                      -> accepted, not stored
 //
@@ -23,9 +24,11 @@ import { handleUsage } from "./usage.js";
 import { fail, readBody, sameOrigin } from "./util.js";
 import { handleOwner } from "./owner.js";
 import { handlePaid } from "./pay.js";
+import { handleSeal } from "./seal.js";
 
 const ACTION = /^\/api\/site\/([A-Za-z0-9_-]{1,64})\/([a-z]+)\/?$/;
 const FILE = /^\/f\/([A-Za-z0-9-]{8,64})\/?$/;
+const SEAL = /^\/api\/seal\/([0-9a-f]{64})\/?$/;
 
 export default {
   async fetch(request, env) {
@@ -39,6 +42,14 @@ export default {
 
     // File URLs are not app routes: a broken share link is a 404, like an expired one.
     if (url.pathname === "/f" || url.pathname.startsWith("/f/")) return fail(404, "not_found", "No such file.");
+
+    // The address printed on a packet's verification sheet. Read-only, and it
+    // answers with hashes and dates: the file names in a manifest stay private.
+    const seal = SEAL.exec(url.pathname);
+    if (seal) {
+      if (request.method !== "GET" && request.method !== "HEAD") return fail(405, "method_not_allowed", "Use GET.");
+      return handleSeal(request, env, seal[1]);
+    }
 
     // The owner entitlement is its own endpoint: the code is exchanged here for a
     // signed session, and the role is decided by the server, never by the page.

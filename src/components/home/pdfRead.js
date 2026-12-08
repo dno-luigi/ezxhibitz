@@ -1,7 +1,7 @@
 // A small PDF reader: finds every object (including ones packed in object
 // streams), the page tree and its inherited attributes. Enough to merge pages
 // into a new packet without changing them.
-import { bytesToStr, strToBytes, inflateBytes, fail } from "./bytes";
+import { bytesToStr, strToBytes, inflateBytes, fail } from "./bytes.js";
 
 const DELIM = /[\s\/\[\]<>()%]/;
 

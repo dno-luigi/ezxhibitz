@@ -1,10 +1,25 @@
 // Builds the finished packet: one PDF with slip sheets, identifiers and page numbers.
-import { identifierFor, planPages, exhibitMap, sharesPage, layoutImages } from "../../lib/packet";
-import { strToBytes, pdfString, textWidth } from "./bytes";
-import { parsePdf, entries } from "./pdfRead";
-import { LINES_PER_PAGE, TEXT_SIZE, LEADING } from "./docx";
+import { identifierFor, planPages, exhibitMap, sharesPage, layoutImages } from "../../lib/packet.js";
+import { strToBytes, pdfString, textWidth } from "./bytes.js";
+import { parsePdf, entries } from "./pdfRead.js";
+import { LINES_PER_PAGE, TEXT_SIZE, LEADING } from "./docx.js";
+import { groupedHash } from "./manifest.js";
 
 export { planPages };
+
+// A PDF date from an ISO timestamp, built out of the value it is given. Nothing
+// in this writer reads the clock: the caller passes one timestamp and the output
+// is a function of it, which is what makes two exports of one state comparable.
+function pdfDate(iso) {
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, "0");
+  return `D:${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+}
+
+const truncate = (text, max) => {
+  const s = String(text || "");
+  return s.length > max ? `${s.slice(0, max - 3)}...` : s;
+};
 
 function stampOps(w, h, { pageNo, total, tag, settings }) {
   let o = "";
@@ -37,6 +52,44 @@ function slipOps(tag, title) {
     const w2 = textWidth(t, 13);
     o += `0.34 0.41 0.38 rg BT /EPBF 13 Tf ${((612 - w2) / 2).toFixed(1)} 388 Td ${pdfString(t)} Tj ET 0 g\n`;
   }
+  return o;
+}
+
+// The last page: what a person holding the paper, or a reader opening the file,
+// needs in order to check the packet without the packet's files.
+function sheetOps(seal) {
+  const w = 612;
+  const center = (text, size, y, { bold = false, rgb = "0 0 0" } = {}) => {
+    const tw = textWidth(text, size, bold);
+    return `${rgb} rg BT /${bold ? "EPBB" : "EPBF"} ${size} Tf ${((w - tw) / 2).toFixed(1)} ${y} Td ${pdfString(text)} Tj ET\n`;
+  };
+  const groups = groupedHash(seal.hash).split(" ");
+  const lines = [];
+  for (let i = 0; i < groups.length; i += 4) lines.push(groups.slice(i, i + 4).join(" "));
+
+  let o = `0.055 0.478 0.329 rg 0 690 ${w} 102 re f\n`;
+  o += center("PACKET RECORD", 10, 752, { bold: true, rgb: "1 1 1" });
+  o += center(truncate(seal.title || "Packet", 62), 17, 720, { bold: true, rgb: "1 1 1" });
+  o += center("Manifest hash", 10, 646, { rgb: "0.34 0.41 0.38" });
+  let y = 618;
+  for (const line of lines) {
+    o += center(line, 16, y, { bold: true });
+    y -= 24;
+  }
+  y -= 6;
+  o += center("This sheet is part of the packet. The hash above commits to the exhibits,", 10, y, { rgb: "0.2 0.25 0.23" });
+  o += center("their order and the settings the packet was built from.", 10, y - 15, { rgb: "0.2 0.25 0.23" });
+  o += center("It is not a hash of this file, so it survives being saved again.", 10, y - 30, { rgb: "0.2 0.25 0.23" });
+  if (seal.checkUrl) {
+    // The address is printed whole, split before the hash rather than truncated:
+    // a shortened address is one nobody can type back.
+    const url = String(seal.checkUrl);
+    const cut = url.lastIndexOf("/") + 1;
+    o += center("Check the record at", 10, y - 62, { rgb: "0.34 0.41 0.38" });
+    o += center(url.slice(0, cut), 11, y - 78, { bold: true, rgb: "0.055 0.478 0.329" });
+    if (url.slice(cut)) o += center(url.slice(cut), 10, y - 93, { bold: true, rgb: "0.055 0.478 0.329" });
+  }
+  if (seal.timestamp) o += center(`Exported ${seal.timestamp.slice(0, 10)}`, 10, y - 118, { rgb: "0.34 0.41 0.38" });
   return o;
 }
 
@@ -124,12 +177,27 @@ class Writer {
       this.pages.push(nn);
     });
   }
-  finish() {
+  finish(seal = null) {
     this.objs.set(1, { dict: "<< /Type /Catalog /Pages 2 0 R >>", stream: null });
     this.objs.set(2, {
       dict: `<< /Type /Pages /Kids [${this.pages.map((p) => `${p} 0 R`).join(" ")}] /Count ${this.pages.length} >>`,
       stream: null,
     });
+
+    // The seal: the manifest hash in /Info, an /ID derived from the same hash, and
+    // one timestamp for both dates. A random /ID or an internal new Date() would
+    // make two exports of one state differ for no reason, so neither exists here.
+    let info = null;
+    let idHex = null;
+    if (seal) {
+      const date = seal.timestamp ? pdfDate(seal.timestamp) : null;
+      const fields = [`/Producer ${pdfString("EZ EXHIBITZ")}`, `/EZManifestHash ${pdfString(seal.hash)}`];
+      if (seal.checkUrl) fields.push(`/EZCheck ${pdfString(seal.checkUrl)}`);
+      if (seal.title) fields.push(`/EZTitle ${pdfString(seal.title)}`);
+      if (date) fields.push(`/CreationDate ${pdfString(date)}`, `/ModDate ${pdfString(date)}`);
+      info = this.add(`<< ${fields.join(" ")} >>`);
+      idHex = String(seal.hash).slice(0, 32);
+    }
     const parts = ["%PDF-1.7\n%\u00E2\u00E3\u00CF\u00D3\n"];
     let off = parts[0].length;
     const offs = [];
@@ -144,14 +212,17 @@ class Writer {
     }
     let x = `xref\n0 ${this.n + 1}\n0000000000 65535 f \n`;
     for (let k = 1; k <= this.n; k++) x += `${String(offs[k]).padStart(10, "0")} 00000 n \n`;
-    x += `trailer\n<< /Size ${this.n + 1} /Root 1 0 R >>\nstartxref\n${off}\n%%EOF\n`;
+    x += `trailer\n<< /Size ${this.n + 1} /Root 1 0 R${info ? ` /Info ${info} 0 R` : ""}${
+      idHex ? ` /ID [<${idHex}> <${idHex}>]` : ""
+    } >>\nstartxref\n${off}\n%%EOF\n`;
     parts.push(x);
     return new Blob(parts.map(strToBytes), { type: "application/pdf" });
   }
 }
 
 // items: the ready items in packet order. files: Map id -> { buffer, data }.
-export async function buildPacket(items, files, settings) {
+// seal: { hash, title, checkUrl, timestamp } — omitted for the plain preview.
+export async function buildPacket(items, files, settings, seal = null) {
   const plan = planPages(items, settings);
   const W = new Writer();
   const F = W.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
@@ -209,5 +280,6 @@ export async function buildPacket(items, files, settings) {
       }
     }
   }
-  return W.finish();
+  if (seal) W.page(612, 792, sheetOps(seal), `<< ${fontRes} >>`);
+  return W.finish(seal);
 }

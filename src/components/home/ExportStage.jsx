@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Download, Link2, Loader2 } from "lucide-react";
 import { upload, table, toast } from "@wron/kit";
 import Button from "../Button";
 import PreviewStrip from "./PreviewStrip";
 import PackRequest from "./PackRequest";
-import { quota } from "../../lib/quota";
+import { packetSignature, quota } from "../../lib/quota";
 import { owner } from "../../lib/owner";
 import { formatDate, removalDate } from "../../lib/packet";
 import { COPY } from "../../data/business";
@@ -48,6 +48,28 @@ export default function ExportStage({ b }) {
   // The server decides the role and names it in every reply; the page only shows it.
   const isOwner = allowance?.role === "owner";
 
+  // One build per packet state. Download and share must be the same bytes, or the
+  // hash registered on export would not match the file either of them produced.
+  const built = useRef({ key: "", packet: null, promise: null });
+  const buildOnce = () => {
+    const key = packetSignature(b);
+    if (built.current.key !== key) built.current = { key, packet: null, promise: null };
+    if (built.current.packet) return Promise.resolve(built.current.packet);
+    if (!built.current.promise) {
+      const slot = built.current;
+      slot.promise = b
+        .build()
+        .then((packet) => {
+          slot.packet = packet;
+          return packet;
+        })
+        .finally(() => {
+          slot.promise = null;
+        });
+    }
+    return built.current.promise;
+  };
+
   // Building and previewing need no server; this only says whether an export can go.
   useEffect(() => {
     let live = true;
@@ -62,9 +84,9 @@ export default function ExportStage({ b }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Count this export on the server. False means no packet is available. */
-  const takePacket = async () => {
-    const next = await quota.consume(b);
+  /** Count this export on the server, and register its seal. False means no packet is available. */
+  const takePacket = async (seal) => {
+    const next = await quota.consume(b, seal);
     setAllowance(next);
     return next.allowed !== false;
   };
@@ -73,9 +95,9 @@ export default function ExportStage({ b }) {
     setError(null);
     setBusy("download");
     try {
-      const blob = await b.build();
-      if (!(await takePacket())) return;
-      const url = URL.createObjectURL(blob);
+      const packet = await buildOnce();
+      if (!(await takePacket(packet.seal))) return;
+      const url = URL.createObjectURL(packet.blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = fileNameFor(b);
@@ -94,9 +116,9 @@ export default function ExportStage({ b }) {
     setError(null);
     setBusy("share");
     try {
-      const blob = await b.build();
-      if (!(await takePacket())) return;
-      const file = new File([blob], fileNameFor(b), { type: "application/pdf" });
+      const packet = await buildOnce();
+      if (!(await takePacket(packet.seal))) return;
+      const file = new File([packet.blob], fileNameFor(b), { type: "application/pdf" });
       const { url } = await upload(file);
       const createdAt = Date.now();
       await table("share_links")

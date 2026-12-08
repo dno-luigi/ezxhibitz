@@ -35,8 +35,12 @@ const ask = (b, op, extra) =>
 export const quota = {
   /** Read-only: { allowed, free, used, credits, remaining }. */
   status: (b) => ask(b, "status"),
-  /** Count this export. A refusal comes back as { allowed: false }. */
-  consume: (b) => ask(b, "consume"),
+  /**
+   * Count this export, and register the seal in the same call. A refusal comes
+   * back as { allowed: false }; nothing is registered for a packet that was not
+   * handed over.
+   */
+  consume: (b, seal) => ask(b, "consume", seal ? { seal } : null),
   /** A code from the owner after a payment, in packets. */
   redeem: (code) => cloudCall("usage", { op: "redeem", code }),
 };
